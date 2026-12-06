@@ -3,7 +3,6 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6' fill='%2338bdf8'/%3E%3C/svg%3E" />
   <title>NASA EYES TO THE SKY — Deep-Space & Asteroid Archive Edition</title>
 
   <!-- Google Fonts: Orbitron (Sci-Fi Display), Inter (UI), JetBrains Mono (Coordinates) -->
@@ -1949,12 +1948,7 @@
           <div class="min-w-0 flex-1">
             <div class="font-display font-bold text-xs text-white truncate">${escapeXml(obj.name)}</div>
             <div class="font-mono text-[10px] text-emerald-300 mt-0.5">${formatRA(obj.ra)} • ${formatDec(obj.dec)}</div>
-            <div class="font-mono text-[9px] text-sky-300 mt-0.5">${isExisting ? '✓ Khớp kho dữ liệu HD'
-              : obj.source === 'AstroPix' ? '✓ Tọa độ AVM đọc từ trang AstroPix'
-              : obj.source === 'AstroPix JSON' ? '✓ Tọa độ lấy từ JSON'
-              : obj.source === 'ICRS J2000' ? '✓ Tọa độ nhập trực tiếp'
-              : obj.source === 'AVM/XMP Scan' ? '✓ Tọa độ AVM trong tệp ảnh'
-              : '✓ Đã giải mã qua CDS SIMBAD'}</div>
+            <div class="font-mono text-[9px] text-sky-300 mt-0.5">${isExisting ? '✓ Khớp kho dữ liệu HD' : '✓ Đã giải mã qua CDS SIMBAD'}</div>
           </div>
         </div>
         <div class="flex items-center gap-1.5 pt-1">
@@ -2315,7 +2309,7 @@
           icon: '🌐',
           title: 'Bản đồ Bầu Trời Toàn Cầu',
           tag: 'ALADIN LITE V3',
-          desc: 'Xoay, phóng to đa bước sóng Quang học, Hồng ngoại, Tử ngoại & Gamma siêu mượt.',
+          desc: 'Xoay, phóng to đa bước sóng Quang học, Hồng ngoại & Tia X siêu mượt.',
           action: () => enterExplorer()
         },
         {
