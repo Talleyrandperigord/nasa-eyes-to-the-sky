@@ -3637,125 +3637,120 @@
     }
 
     let annotationRequestToken = 0;
+    const annotationCache = new Map(); // id thiên thể -> danh sách nhãn thật đã tải (mở lại là có ngay, không đổi)
 
-    // Bỏ các nhãn đè lên nhau: giữ nhãn quan trọng trước, nhãn sau quá gần thì bỏ
+    // Ước lượng hộp chữ của nhãn trên khung SVG 0..1000 để không cho nhãn nào đè lên nhau
+    function labelBoxOf(a) {
+      const name = String(a.name || '');
+      if (a.type === 'main') {
+        const rx = a.radius || 135, ry = rx * 0.78;
+        const w = name.length * 21 * 0.6;
+        return { x1: a.x - rx + 6, y1: a.y - ry - 34, x2: a.x - rx + 14 + w, y2: a.y - ry - 4 };
+      }
+      if (a.type === 'galaxy' || a.type === 'nebula' || a.type === 'cluster') {
+        const rx = a.radius || 30, ry = rx * 0.85;
+        const w = name.length * 17 * 0.6;
+        return { x1: a.x - w / 2 - 4, y1: a.y - ry - 26, x2: a.x + w / 2 + 4, y2: a.y + ry + 4 };
+      }
+      const w = name.length * 14 * 0.6;
+      const right = a.x <= 800;
+      return right
+        ? { x1: a.x - 14, y1: a.y - 14, x2: a.x + 16 + w, y2: a.y + 14 }
+        : { x1: a.x - 16 - w, y1: a.y - 14, x2: a.x + 14, y2: a.y + 14 };
+    }
+
+    function boxesOverlap(p, q) {
+      return p.x1 < q.x2 && p.x2 > q.x1 && p.y1 < q.y2 && p.y2 > q.y1;
+    }
+
+    // Giữ nhãn quan trọng trước (thứ tự trong danh sách), bỏ nhãn nào có chữ/vòng đè lên nhãn đã giữ
     function declutterAnnotations(list) {
       const kept = [];
-      const minDist = 46; // đơn vị toạ độ SVG 0..1000
+      const boxes = [];
       list.forEach(a => {
-        if (a.type === 'main') { kept.push(a); return; }
-        const tooClose = kept.some(k => k.type !== 'main' && Math.hypot(k.x - a.x, k.y - a.y) < minDist);
-        if (!tooClose) kept.push(a);
+        const box = labelBoxOf(a);
+        if (a.type !== 'main' && boxes.some(b => boxesOverlap(b, box))) return;
+        kept.push(a);
+        boxes.push(box);
       });
       return kept;
+    }
+
+    function projectToInspector(p, ra, dec) {
+      const fovDeg = p.fov || 0.45;
+      const cosDec = Math.max(0.15, Math.cos((p.dec * Math.PI) / 180));
+      return { x: 500 + (((p.ra - ra) * cosDec) / fovDeg) * 1000, y: 500 + ((p.dec - dec) / fovDeg) * 1000 };
     }
 
     async function buildAndFetchAnnotations(p) {
       const myToken = ++annotationRequestToken;
       const fovDeg = p.fov || 0.45;
-      const cosDec = Math.max(0.15, Math.cos((p.dec * Math.PI) / 180));
-      const annotations = [];
 
-      annotations.push({
-        name: p.name.split('(')[0].trim(),
-        type: 'main',
-        ra: p.ra,
-        dec: p.dec,
-        x: 500,
-        y: 500,
-        radius: 135
+      // 1. Thiên thể trung tâm + các thiên thể đồng hành đã biết (hiện ngay lập tức)
+      const base = [{ name: p.name.split('(')[0].trim(), type: 'main', ra: p.ra, dec: p.dec, x: 500, y: 500, radius: 135 }];
+      (FAMOUS_COMPANIONS[p.id] || []).forEach(c => {
+        const { x, y } = projectToInspector(p, c.ra, c.dec);
+        if (x > 35 && x < 965 && y > 35 && y < 965) base.push({ ...c, x, y });
       });
 
-      const comps = FAMOUS_COMPANIONS[p.id] || [];
-      comps.forEach(c => {
-        const dx = ((p.ra - c.ra) * cosDec) / fovDeg;
-        const dy = (p.dec - c.dec) / fovDeg;
-        const x = 500 + dx * 1000;
-        const y = 500 + dy * 1000;
-        if (x > 35 && x < 965 && y > 35 && y < 965) {
-          annotations.push({ ...c, x, y });
-        }
-      });
-
-      const rand = seededRandom(p.ra * 13.7 + p.dec * 7.3 + 91);
-      for (let i = 0; i < 24; i++) {
-        const gx = 65 + rand() * 870;
-        const gy = 70 + rand() * 860;
-        const dRa = -((gx - 500) / 1000) * (fovDeg / cosDec);
-        const dDec = -((gy - 500) / 1000) * fovDeg;
-        const objRa = p.ra + dRa;
-        const objDec = p.dec + dDec;
-        const label = formatShortAstroBinStarName(p.constellation, i, rand);
-        if (!annotations.some(a => a.name === label)) {
-          annotations.push({
-            name: label,
-            type: 'star',
-            ra: objRa,
-            dec: objDec,
-            x: gx,
-            y: gy
-          });
-        }
+      if (annotationCache.has(p.id)) {
+        inspState.annLoading = false;
+        inspState.annotations = annotationCache.get(p.id);
+        renderInspectorOverlay();
+        renderInspectorObjectTags();
+        return;
       }
 
-      inspState.annotations = declutterAnnotations(annotations);
+      // Không hiện tên sao "minh hoạ" nữa: chỉ hiện tên thật, trong lúc chờ có dòng báo đang tải
+      inspState.annLoading = true;
+      inspState.annotations = declutterAnnotations(base);
       renderInspectorOverlay();
       renderInspectorObjectTags();
 
+      let finalList = inspState.annotations;
       try {
-        const radiusDeg = Math.min(Math.max(fovDeg * 0.48, 0.04), 1.5);
-        // Lấy các thiên thể nổi tiếng nhất trong khung (nhiều bài báo nhắc tới nhất) để có đủ nhãn thật
-        const adql = `SELECT TOP 250 main_id, ra, dec, otype, nbref FROM basic WHERE 1=CONTAINS(POINT('ICRS', ra, dec), CIRCLE('ICRS', ${p.ra.toFixed(5)}, ${p.dec.toFixed(5)}, ${radiusDeg.toFixed(4)})) AND main_id IS NOT NULL ORDER BY nbref DESC`;
+        const radiusDeg = Math.min(Math.max(fovDeg * 0.6, 0.04), 1.8);
+        // Các thiên thể được nhắc tới nhiều nhất trong khung ảnh (nổi tiếng nhất)
+        const adql = `SELECT TOP 300 main_id, ra, dec, otype, nbref FROM basic WHERE 1=CONTAINS(POINT('ICRS', ra, dec), CIRCLE('ICRS', ${p.ra.toFixed(5)}, ${p.dec.toFixed(5)}, ${radiusDeg.toFixed(4)})) AND main_id IS NOT NULL ORDER BY nbref DESC`;
         const { json } = await querySimbadTap(adql, 15000);
-        if (myToken !== annotationRequestToken) return; // đã mở đối tượng khác trong lúc chờ
-        if (json && Array.isArray(json.data) && json.data.length > 0 && selectedPlanet && selectedPlanet.id === p.id) {
-          const liveObjs = [];
-          json.data.forEach(row => {
-            const [mainId, r, d, otype] = row;
-            if (typeof r !== 'number' || typeof d !== 'number') return;
-            const dx = ((p.ra - r) * cosDec) / fovDeg;
-            const dy = (p.dec - d) / fovDeg;
-            const x = 500 + dx * 1000;
-            const y = 500 + dy * 1000;
-            if (x < 40 || x > 960 || y < 40 || y > 960) return;
-            const shortName = shortenSimbadName(mainId);
-            if (!shortName) return;
-            // Thành viên của cụm (VD "NGC 6530 WFI 39677") không phải thiên thể riêng => bỏ, tránh nhãn chồng chất
-            if (/^(NGC|IC|M)\s?\d+\s+\S+/i.test(shortName) && !/^(NGC|IC|M)\s?\d+[A-Z]?$/i.test(shortName)) return;
-            const norm = n => String(n).toLowerCase().replace(/[\s\-_]+/g, '');
-            const mainAlias = norm((p.name.match(/\(([^)]+)\)/) || [])[1] || '');
-            if (mainAlias && norm(shortName) === mainAlias) return; // chính là thiên thể trung tâm (VD "M 31")
-            if (annotations.some(a => norm(a.name) === norm(shortName)) || liveObjs.some(a => norm(a.name) === norm(shortName))) return;
-            // Chỉ thiên thể danh mục lớn (M / NGC / IC) mới vẽ vòng đỏ; còn lại vẽ dấu thập vàng như sao
-            const isExtended = /^(NGC|IC|M)\s?\d+[A-Z]?$/i.test(shortName);
-            const isNamedStar = /^([α-ωΑ-Ω]|\d{1,3}\s+[A-Z][a-z]{2}$|[A-Za-z]{1,2}\s+[A-Z][a-z]{2}$|HD |HIP |SAO |HR |BD|HV )/.test(shortName);
-            liveObjs.push({
-              name: shortName,
-              type: isExtended ? 'galaxy' : 'star',
-              rank: isNamedStar ? 0 : (isExtended ? 1 : 2),
-              ra: r,
-              dec: d,
-              x,
-              y,
-              radius: isExtended ? 26 : 0
-            });
+        if (myToken !== annotationRequestToken) return; // người dùng đã mở thiên thể khác
+        const norm = n => String(n).toLowerCase().replace(/[\s\-_]+/g, '');
+        const mainAlias = norm((p.name.match(/\(([^)]+)\)/) || [])[1] || '');
+        const live = [];
+        (json && Array.isArray(json.data) ? json.data : []).forEach(row => {
+          const [mainId, r, d] = row;
+          if (typeof r !== 'number' || typeof d !== 'number') return;
+          const { x, y } = projectToInspector(p, r, d);
+          if (x < 40 || x > 960 || y < 40 || y > 960) return;
+          const shortName = shortenSimbadName(mainId);
+          if (!shortName) return;
+          // Thành viên của cụm (VD "NGC 6530 WFI 39677") không phải thiên thể riêng
+          if (/^(NGC|IC|M)\s?\d+\s+\S+/i.test(shortName) && !/^(NGC|IC|M)\s?\d+[A-Z]?$/i.test(shortName)) return;
+          if (mainAlias && norm(shortName) === mainAlias) return;
+          if (base.some(a => norm(a.name) === norm(shortName)) || live.some(a => norm(a.name) === norm(shortName))) return;
+          const isExtended = /^(NGC|IC|M)\s?\d+[A-Z]?$/i.test(shortName);
+          const isNamedStar = /^([α-ωΑ-Ω]|\d{1,3}\s+[A-Z][a-z]{2}$|[A-Za-z]{1,2}\s+[A-Z][a-z]{2}$|HD |HIP |SAO |HR |BD|HV )/.test(shortName);
+          live.push({
+            name: shortName,
+            type: isExtended ? 'galaxy' : 'star',
+            rank: isNamedStar ? 0 : (isExtended ? 1 : 2),
+            ra: r, dec: d, x, y,
+            radius: isExtended ? 24 : 0
           });
-          if (liveObjs.length > 0) {
-            const baseMains = annotations.filter(a => a.type === 'main' || comps.some(c => c.name === a.name));
-            const fallbackStars = annotations.filter(a => a.type === 'star' && !comps.some(c => c.name === a.name));
-            // Ưu tiên tên thật từ SIMBAD; chỉ thêm nhãn minh hoạ khi SIMBAD trả về quá ít
-            // Ưu tiên sao có tên (Bayer/Flamsteed/HD/HIP...), rồi M/NGC/IC; nhóm còn lại (cụm sao nhỏ...) tối đa 8 nhãn
-            liveObjs.sort((a, b) => a.rank - b.rank);
-            const others = liveObjs.filter(o => o.rank === 2).slice(0, 8);
-            const ranked = [...liveObjs.filter(o => o.rank < 2), ...others];
-            let merged = declutterAnnotations([...baseMains, ...ranked]).slice(0, 30);
-            if (merged.length < 14) merged = declutterAnnotations([...merged, ...fallbackStars]).slice(0, 24);
-            inspState.annotations = merged;
-            renderInspectorOverlay();
-            renderInspectorObjectTags();
-          }
-        }
-      } catch (e) {}
+        });
+        // Sao có tên trước, rồi M/NGC/IC, rồi tối đa 8 đối tượng khác
+        live.sort((a, b) => a.rank - b.rank);
+        const ranked = [...live.filter(o => o.rank < 2), ...live.filter(o => o.rank === 2).slice(0, 8)];
+        finalList = declutterAnnotations([...base, ...ranked]).slice(0, 30);
+        annotationCache.set(p.id, finalList);
+      } catch (e) {
+        if (myToken !== annotationRequestToken) return;
+        showToast('Chưa tải được danh mục SIMBAD cho ảnh này. Đóng và mở lại Soi HD để thử lại.', 'warn');
+      }
+      inspState.annLoading = false;
+      inspState.annotations = finalList;
+      renderInspectorOverlay();
+      renderInspectorObjectTags();
     }
 
     function renderInspectorObjectTags() {
@@ -3777,11 +3772,14 @@
         wrap.innerHTML = `<div class="font-mono text-[11px] text-slate-400 py-2">Không tìm thấy sao "${escapeXml(searchQ)}" trong khung ảnh này.</div>`;
         return;
       }
+      const loadingNote = inspState.annLoading
+        ? `<div class="w-full font-mono text-[10px] text-cyan-300 animate-pulse pb-1">Đang tải tên sao thật từ SIMBAD…</div>`
+        : '';
 
       const visible = (inspState.showAllTags || searchQ) ? filtered : filtered.slice(0, 14);
       const remaining = filtered.length - visible.length;
 
-      wrap.innerHTML = visible.map(obj => {
+      wrap.innerHTML = loadingNote + visible.map(obj => {
         const realIdx = allList.indexOf(obj);
         const tone = obj.type === 'main'
           ? 'bg-indigo-500/25 border-indigo-400/60 text-indigo-200'
@@ -3910,6 +3908,9 @@
         `);
       }
 
+      if (inspState.annLoading) {
+        parts.push(`<text x="20" y="975" fill="#67e8f9" font-family="JetBrains Mono, monospace" font-size="15" font-weight="600" class="astro-label-text">Đang tải tên sao từ SIMBAD…</text>`);
+      }
       svg.innerHTML = parts.join('');
     }
 
