@@ -2469,9 +2469,37 @@
       return `${sign}${d}°${String(m).padStart(2, '0')}'`;
     }
 
+    // Lưới tọa độ dùng lưới có sẵn của Aladin Lite (tự khớp phép chiếu, hệ tọa độ, zoom
+    // và kéo thả). Lưới tự vẽ trên canvas cũ bị đứt/lệch khi kéo hoặc đổi phép chiếu.
+    const USE_NATIVE_ALADIN_GRID = true;
+
+    function setNativeAladinGrid(enabled) {
+      if (!aladin || typeof aladin.setCooGrid !== 'function') return false;
+      try {
+        aladin.setCooGrid({
+          enabled: !!enabled,
+          color: 'rgb(148, 152, 255)',
+          opacity: 0.85,
+          thickness: 2,
+          labelSize: 13,
+          showLabels: true
+        });
+        if (enabled && typeof aladin.showCooGrid === 'function') aladin.showCooGrid();
+        if (!enabled && typeof aladin.hideCooGrid === 'function') aladin.hideCooGrid();
+        return true;
+      } catch (e) {
+        console.warn('Aladin grid error:', e);
+        return false;
+      }
+    }
+
     function drawSkyGrid(force = false) {
       const canvas = document.getElementById('sky-grid-canvas');
       if (!canvas || !aladin || !isGridOn) return;
+      if (USE_NATIVE_ALADIN_GRID && typeof aladin.setCooGrid === 'function') {
+        canvas.style.display = 'none';
+        return;
+      }
 
       canvas.style.display = 'block';
 
@@ -3885,7 +3913,8 @@
       document.getElementById('toggle-grid-btn').addEventListener('click', e => {
         isGridOn = !isGridOn;
         const canvas = document.getElementById('sky-grid-canvas');
-        if (isGridOn) {
+        const nativeOk = USE_NATIVE_ALADIN_GRID && setNativeAladinGrid(isGridOn);
+        if (isGridOn && !nativeOk) {
           if (canvas) canvas.style.display = 'block';
           scheduleGridRedraw(true);
           startGridLoop();
