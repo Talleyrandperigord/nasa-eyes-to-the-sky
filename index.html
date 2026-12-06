@@ -3627,7 +3627,7 @@
 
     function shortenSimbadName(rawName) {
       let s = String(rawName || '').replace(/\s+/g, ' ').trim();
-      s = s.replace(/^(NAME|V\*|EM\*|\*\*|\*|Cl\*|PN|SNR)\s+/i, '').trim();
+      s = s.replace(/^(NAME|V\*|SV\*|EM\*|\*\*|\*|Cl\*|PN|SNR|GlC)\s+/i, '').trim();
       if (/^(SDSS|WISEA|ALLWISE|2MASS|Gaia|USNO|UCAC|MQ|APASS|Pan-STARRS|PS1|IRAS|SST|CXO|CXOU|RX|1RXS|XMMU|NVSS|FIRST|6C|7C|87GB|GALEX|LAMOST)\s+J?\d/i.test(s)) {
         return null;
       }
@@ -3726,10 +3726,13 @@
             const mainAlias = norm((p.name.match(/\(([^)]+)\)/) || [])[1] || '');
             if (mainAlias && norm(shortName) === mainAlias) return; // chính là thiên thể trung tâm (VD "M 31")
             if (annotations.some(a => norm(a.name) === norm(shortName)) || liveObjs.some(a => norm(a.name) === norm(shortName))) return;
-            const isExtended = ['G', 'GiG', 'Neb', 'HII', 'PN', 'Cl*', 'OpC', 'GlC'].includes(otype) || /^(NGC|IC|M)\s?\d+[A-Z]?$/i.test(shortName);
+            // Chỉ thiên thể danh mục lớn (M / NGC / IC) mới vẽ vòng đỏ; còn lại vẽ dấu thập vàng như sao
+            const isExtended = /^(NGC|IC|M)\s?\d+[A-Z]?$/i.test(shortName);
+            const isNamedStar = /^([α-ωΑ-Ω]|\d{1,3}\s+[A-Z][a-z]{2}$|[A-Za-z]{1,2}\s+[A-Z][a-z]{2}$|HD |HIP |SAO |HR |BD|HV )/.test(shortName);
             liveObjs.push({
               name: shortName,
               type: isExtended ? 'galaxy' : 'star',
+              rank: isNamedStar ? 0 : (isExtended ? 1 : 2),
               ra: r,
               dec: d,
               x,
@@ -3741,7 +3744,11 @@
             const baseMains = annotations.filter(a => a.type === 'main' || comps.some(c => c.name === a.name));
             const fallbackStars = annotations.filter(a => a.type === 'star' && !comps.some(c => c.name === a.name));
             // Ưu tiên tên thật từ SIMBAD; chỉ thêm nhãn minh hoạ khi SIMBAD trả về quá ít
-            let merged = declutterAnnotations([...baseMains, ...liveObjs]).slice(0, 34);
+            // Ưu tiên sao có tên (Bayer/Flamsteed/HD/HIP...), rồi M/NGC/IC; nhóm còn lại (cụm sao nhỏ...) tối đa 8 nhãn
+            liveObjs.sort((a, b) => a.rank - b.rank);
+            const others = liveObjs.filter(o => o.rank === 2).slice(0, 8);
+            const ranked = [...liveObjs.filter(o => o.rank < 2), ...others];
+            let merged = declutterAnnotations([...baseMains, ...ranked]).slice(0, 30);
             if (merged.length < 14) merged = declutterAnnotations([...merged, ...fallbackStars]).slice(0, 24);
             inspState.annotations = merged;
             renderInspectorOverlay();
