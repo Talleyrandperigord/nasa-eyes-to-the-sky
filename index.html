@@ -3678,7 +3678,7 @@
     let annotationRequestToken = 0;
     const annotationCache = new Map();    // id -> danh sách nhãn đã hoàn chỉnh (không bao giờ thay đổi nữa)
     const annotationPending = new Map();  // id -> Promise đang tải (tải trước ngay khi chọn thiên thể)
-    const ANN_STORE_KEY = 'nasa_eyes_annotations_v3';
+    const ANN_STORE_KEY = 'nasa_eyes_annotations_v4';
 
     function loadAnnotationStore() {
       try { return JSON.parse(localStorage.getItem(ANN_STORE_KEY) || '{}') || {}; } catch (e) { return {}; }
@@ -3709,6 +3709,7 @@
       let s = shortenSimbadName(raw);
       if (!s) return null;
       s = s.replace(/^SH\s?2-?\s?(\d+)/i, 'Sh2-$1').replace(/^LEDA\s+/i, 'PGC ');
+      if (/^\[[^\]]*\]$/.test(s)) return null; // chỉ còn mã bài báo (VD "[KSP2003]")
       return s;
     }
 
