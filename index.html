@@ -3495,8 +3495,8 @@
       const objSearchInput = document.getElementById('insp-obj-search');
       if (objSearchInput) objSearchInput.value = '';
       if (svgOverlay) {
-        svgOverlay.classList.add('opacity-0');
-        svgOverlay.classList.remove('opacity-100');
+        svgOverlay.classList.add('opacity-100');
+        svgOverlay.classList.remove('opacity-0');
       }
       if (cursorBox) {
         cursorBox.classList.add('opacity-0');
@@ -3628,7 +3628,7 @@
     function shortenSimbadName(rawName) {
       let s = String(rawName || '').replace(/\s+/g, ' ').trim();
       s = s.replace(/^(NAME|V\*|EM\*|\*\*|\*|Cl\*|PN|SNR)\s+/i, '').trim();
-      if (/^(SDSS|WISEA|ALLWISE|2MASS|Gaia|USNO|UCAC|MQ|APASS|Pan-STARRS|PS1|IRAS|SST|CXO)\s+J?\d/i.test(s)) {
+      if (/^(SDSS|WISEA|ALLWISE|2MASS|Gaia|USNO|UCAC|MQ|APASS|Pan-STARRS|PS1|IRAS|SST|CXO|CXOU|RX|1RXS|XMMU|NVSS|FIRST|6C|7C|87GB|GALEX|LAMOST)\s+J?\d/i.test(s)) {
         return null;
       }
       s = s.replace(/\s+J\d{6,}(\.\d+)?[+-]\d{5,}(\.\d+)?$/i, '').trim();
@@ -3704,8 +3704,9 @@
 
       try {
         const radiusDeg = Math.min(Math.max(fovDeg * 0.48, 0.04), 1.5);
-        const adql = `SELECT TOP 65 main_id, ra, dec, otype FROM basic WHERE 1=CONTAINS(POINT('ICRS', ra, dec), CIRCLE('ICRS', ${p.ra.toFixed(5)}, ${p.dec.toFixed(5)}, ${radiusDeg.toFixed(4)})) AND main_id IS NOT NULL`;
-        const { json } = await querySimbadTap(adql, 7500);
+        // Lấy các thiên thể nổi tiếng nhất trong khung (nhiều bài báo nhắc tới nhất) để có đủ nhãn thật
+        const adql = `SELECT TOP 250 main_id, ra, dec, otype, nbref FROM basic WHERE 1=CONTAINS(POINT('ICRS', ra, dec), CIRCLE('ICRS', ${p.ra.toFixed(5)}, ${p.dec.toFixed(5)}, ${radiusDeg.toFixed(4)})) AND main_id IS NOT NULL ORDER BY nbref DESC`;
+        const { json } = await querySimbadTap(adql, 15000);
         if (myToken !== annotationRequestToken) return; // đã mở đối tượng khác trong lúc chờ
         if (json && Array.isArray(json.data) && json.data.length > 0 && selectedPlanet && selectedPlanet.id === p.id) {
           const liveObjs = [];
@@ -3721,7 +3722,10 @@
             if (!shortName) return;
             // Thành viên của cụm (VD "NGC 6530 WFI 39677") không phải thiên thể riêng => bỏ, tránh nhãn chồng chất
             if (/^(NGC|IC|M)\s?\d+\s+\S+/i.test(shortName) && !/^(NGC|IC|M)\s?\d+[A-Z]?$/i.test(shortName)) return;
-            if (annotations.some(a => a.name.toLowerCase() === shortName.toLowerCase()) || liveObjs.some(a => a.name.toLowerCase() === shortName.toLowerCase())) return;
+            const norm = n => String(n).toLowerCase().replace(/[\s\-_]+/g, '');
+            const mainAlias = norm((p.name.match(/\(([^)]+)\)/) || [])[1] || '');
+            if (mainAlias && norm(shortName) === mainAlias) return; // chính là thiên thể trung tâm (VD "M 31")
+            if (annotations.some(a => norm(a.name) === norm(shortName)) || liveObjs.some(a => norm(a.name) === norm(shortName))) return;
             const isExtended = ['G', 'GiG', 'Neb', 'HII', 'PN', 'Cl*', 'OpC', 'GlC'].includes(otype) || /^(NGC|IC|M)\s?\d+[A-Z]?$/i.test(shortName);
             liveObjs.push({
               name: shortName,
@@ -3736,8 +3740,10 @@
           if (liveObjs.length > 0) {
             const baseMains = annotations.filter(a => a.type === 'main' || comps.some(c => c.name === a.name));
             const fallbackStars = annotations.filter(a => a.type === 'star' && !comps.some(c => c.name === a.name));
-            const merged = [...baseMains, ...liveObjs.slice(0, 26), ...fallbackStars.slice(0, Math.max(0, 24 - liveObjs.length))];
-            inspState.annotations = declutterAnnotations(merged);
+            // Ưu tiên tên thật từ SIMBAD; chỉ thêm nhãn minh hoạ khi SIMBAD trả về quá ít
+            let merged = declutterAnnotations([...baseMains, ...liveObjs]).slice(0, 34);
+            if (merged.length < 14) merged = declutterAnnotations([...merged, ...fallbackStars]).slice(0, 24);
+            inspState.annotations = merged;
             renderInspectorOverlay();
             renderInspectorObjectTags();
           }
@@ -4238,8 +4244,9 @@
         const cursorBox = document.getElementById('insp-cursor-box');
         const crosshairSvg = document.getElementById('insp-cursor-crosshair');
         if (svgOverlay) {
-          svgOverlay.classList.toggle('opacity-100', visible);
-          svgOverlay.classList.toggle('opacity-0', !visible);
+          // Nhãn chú giải luôn hiện (bật/tắt bằng nút "Chú giải" / "Thiên thể"), không biến mất khi rời chuột
+          svgOverlay.classList.add('opacity-100');
+          svgOverlay.classList.remove('opacity-0');
         }
         if (cursorBox) {
           cursorBox.classList.toggle('opacity-100', visible);
