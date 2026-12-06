@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6' fill='%2338bdf8'/%3E%3C/svg%3E" />
   <title>NASA EYES TO THE SKY — Deep-Space & Asteroid Archive Edition</title>
 
   <!-- Google Fonts: Orbitron (Sci-Fi Display), Inter (UI), JetBrains Mono (Coordinates) -->
@@ -1930,7 +1931,12 @@
           <div class="min-w-0 flex-1">
             <div class="font-display font-bold text-xs text-white truncate">${escapeXml(obj.name)}</div>
             <div class="font-mono text-[10px] text-emerald-300 mt-0.5">${formatRA(obj.ra)} • ${formatDec(obj.dec)}</div>
-            <div class="font-mono text-[9px] text-sky-300 mt-0.5">${isExisting ? '✓ Khớp kho dữ liệu HD' : '✓ Đã giải mã qua CDS SIMBAD'}</div>
+            <div class="font-mono text-[9px] text-sky-300 mt-0.5">${isExisting ? '✓ Khớp kho dữ liệu HD'
+              : obj.source === 'AstroPix' ? '✓ Tọa độ AVM đọc từ trang AstroPix'
+              : obj.source === 'AstroPix JSON' ? '✓ Tọa độ lấy từ JSON'
+              : obj.source === 'ICRS J2000' ? '✓ Tọa độ nhập trực tiếp'
+              : obj.source === 'AVM/XMP Scan' ? '✓ Tọa độ AVM trong tệp ảnh'
+              : '✓ Đã giải mã qua CDS SIMBAD'}</div>
           </div>
         </div>
         <div class="flex items-center gap-1.5 pt-1">
@@ -3256,7 +3262,6 @@
     // siêu dữ liệu AVM dạng RDFa (property="avm:Spatial.ReferenceValue"...).
     // -------------------------------------------------------------------------
     const ASTROPIX_FETCH_ROUTES = [
-      u => ({ url: u }),
       u => ({ url: 'https://r.jina.ai/' + u, headers: { 'X-Return-Format': 'html' } }),
       u => ({ url: 'https://api.allorigins.win/raw?url=' + encodeURIComponent(u) }),
       u => ({ url: 'https://corsproxy.io/?url=' + encodeURIComponent(u) })
@@ -3419,11 +3424,29 @@
         if (nameFromPage) {
           const firstName = meta.objectName ? meta.objectName.split(/[•,;]/)[0].trim() : null;
           const guess = firstName || extractAstronomicalTargetFromText(meta.title) || meta.title;
-          try {
+          // Kiểm tra tên có trong SIMBAD/Sesame không trước khi bay tới
+          let known = [...ASTROPIX_PLANETS, ...EXTRA_ASTROPIX_KNOWN].some(x => x.name.toLowerCase().includes(String(guess).toLowerCase()));
+          if (!known) {
+            try {
+              const sr = await fetch(`https://cds.unistra.fr/cgi-bin/nph-sesame/-oxp/SNV?${encodeURIComponent(guess)}`);
+              const xt = sr.ok ? await sr.text() : '';
+              known = /<jradeg>/.test(xt);
+            } catch (e) {}
+          }
+          if (known) {
             await resolvePlanetByName(guess, 'scan-result-box', astroPixDirectImg, pageUrl);
             showToast(`Đã nhận diện "${guess}" từ trang AstroPix!`, 'success');
             return;
-          } catch (e) { /* rơi xuống các bước dự phòng bên dưới */ }
+          }
+          if (resultBox) {
+            resultBox.innerHTML = `
+              <div class="font-mono text-xs text-amber-300 leading-relaxed space-y-2">
+                <div>Trang AstroPix "${escapeXml(meta.title || imgId)}" không ghi tọa độ (AVM), và tên "${escapeXml(guess)}" không có trong SIMBAD nên không định vị được.</div>
+                <div class="text-[11px] text-slate-300">Hãy thử ảnh khác của AstroPix (đa số ảnh có tọa độ), hoặc nhập tên chuẩn của vùng trời đó ở tab <strong>+ Tìm tên</strong>.</div>
+                <a href="${escapeXml(pageUrl)}" target="_blank" rel="noopener noreferrer" class="inline-block px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-300 text-[10px]">Mở trang AstroPix ↗</a>
+              </div>`;
+          }
+          return;
         }
       }
 
@@ -3632,6 +3655,7 @@
         return null;
       }
       s = s.replace(/\s+J\d{6,}(\.\d+)?[+-]\d{5,}(\.\d+)?$/i, '').trim();
+      if (/\d{4,}(\.\d+)?[+-]\d{4,}/.test(s)) return null; // tên chỉ là toạ độ (VD "B013042+30182")
       if (s.length > 22) return null;
       return s || null;
     }
