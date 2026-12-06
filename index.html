@@ -1579,14 +1579,30 @@
     // =========================================================================
     // PERSISTENCE (CUSTOM PLANETS & BOOKMARKS IN LOCALSTORAGE)
     // =========================================================================
+    // Hai mục là cùng một thiên thể nếu trùng tên (bỏ khoảng trắng) hoặc trùng tọa độ (lệch < 2 giây cung)
+    function samePlanet(a, b) {
+      if (!a || !b) return false;
+      if (a.id && a.id === b.id) return true;
+      const n = x => String(x || '').toLowerCase().replace(/[\s\-_]+/g, '');
+      if (n(a.name) && n(a.name) === n(b.name)) return true;
+      if (typeof a.ra === 'number' && typeof b.ra === 'number') {
+        return Math.abs(a.ra - b.ra) * Math.cos(a.dec * Math.PI / 180) < 0.0006 && Math.abs(a.dec - b.dec) < 0.0006;
+      }
+      return false;
+    }
+
     function loadSavedCustomPlanets() {
       try {
         const saved = JSON.parse(localStorage.getItem('nasa_eyes_custom_planets_v2') || '[]');
         if (Array.isArray(saved)) {
+          const clean = [];
           saved.forEach(item => {
-            if (item && item.id && !ASTROPIX_PLANETS.some(p => p.id === item.id)) {
-              ASTROPIX_PLANETS.unshift(item);
-            }
+            if (!item || !item.id || clean.some(c => samePlanet(c, item))) return; // bỏ mục trùng đã lỡ lưu
+            clean.push(item);
+          });
+          if (clean.length !== saved.length) localStorage.setItem('nasa_eyes_custom_planets_v2', JSON.stringify(clean));
+          clean.forEach(item => {
+            if (!ASTROPIX_PLANETS.some(p => samePlanet(p, item))) ASTROPIX_PLANETS.unshift(item);
           });
         }
       } catch (e) {}
@@ -1595,7 +1611,7 @@
     function persistCustomPlanet(planet) {
       try {
         const saved = JSON.parse(localStorage.getItem('nasa_eyes_custom_planets_v2') || '[]');
-        if (!saved.some(x => x.id === planet.id)) {
+        if (!saved.some(x => samePlanet(x, planet))) {
           saved.unshift(planet);
           localStorage.setItem('nasa_eyes_custom_planets_v2', JSON.stringify(saved.slice(0, 40)));
         }
@@ -1961,7 +1977,17 @@
       if (hdBtn) hdBtn.addEventListener('click', () => openHDInspector(obj));
     }
 
-    async function resolvePlanetByName(rawQuery, targetBoxId = 'resolver-result-box', overrideImg = null, overrideUrl = null) {
+    // Bấm tìm 2 lần liên tiếp (double-click / Enter + nút) chỉ chạy 1 lần, tránh tạo 2 mục giống nhau
+    const pendingResolves = new Map();
+    function resolvePlanetByName(rawQuery, targetBoxId = 'resolver-result-box', overrideImg = null, overrideUrl = null) {
+      const key = String(rawQuery || '').trim().toLowerCase().replace(/[\s\-_]+/g, '') + '|' + targetBoxId;
+      if (pendingResolves.has(key)) return pendingResolves.get(key);
+      const job = resolvePlanetByNameImpl(rawQuery, targetBoxId, overrideImg, overrideUrl).finally(() => pendingResolves.delete(key));
+      pendingResolves.set(key, job);
+      return job;
+    }
+
+    async function resolvePlanetByNameImpl(rawQuery, targetBoxId = 'resolver-result-box', overrideImg = null, overrideUrl = null) {
       const q = String(rawQuery || '').trim();
       if (!q) return;
 
@@ -2041,7 +2067,7 @@
           const fov = isNeb ? 0.35 : 0.25;
           const newObj = {
             id: 'sim_' + Date.now().toString(36),
-            name: oname.replace(/^(NAME|V\*|EM\*)\s+/i, '').trim() || q,
+            name: oname.replace(/^(NAME|V\*|EM\*)\s+/i, '').replace(/\s+/g, ' ').trim() || q,
             category: isNeb ? 'astrobin' : 'exoplanet',
             source: 'SIMBAD / AstroPix',
             constellation: 'ICRS J2000',
@@ -2055,6 +2081,12 @@
             desc: describeSimbadOtype(otype, oname)
           };
 
+          const existing = ASTROPIX_PLANETS.find(p => samePlanet(p, newObj));
+          if (existing) {
+            showResolvedObject(existing, true, targetBoxId);
+            selectPlanetTarget(existing);
+            return;
+          }
           ASTROPIX_PLANETS.unshift(newObj);
           persistCustomPlanet(newObj);
           populateConstellationFilter();
@@ -3422,7 +3454,7 @@
             url: pageUrl,
             desc: meta.description || `Tọa độ AVM đọc trực tiếp từ trang AstroPix (${pub}/${imgId}).`
           };
-          if (!ASTROPIX_PLANETS.some(x => x.id === obj.id)) {
+          if (!ASTROPIX_PLANETS.some(x => samePlanet(x, obj))) {
             ASTROPIX_PLANETS.unshift(obj);
             persistCustomPlanet(obj);
             populateConstellationFilter();
